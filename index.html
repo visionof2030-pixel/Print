@@ -33,10 +33,6 @@ hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 <div><label for="apiKey">مفتاح Gemini API</label><input id="apiKey" type="password" autocomplete="off" placeholder="ألصق مفتاح API هنا"><div class="hint">المفتاح يبقى في هذه الصفحة فقط ولا يُحفظ في التخزين المحلي.</div></div>
 <div><label for="model">اسم النموذج</label><input id="model" value="gemini-3.8-flash"><div class="hint">النموذج الافتراضي: gemini-3.8-flash. يجب أن يكون متاحاً لمفتاحك.</div></div>
 </div>
-<div class="actions">
-  <button type="button" id="testKeyBtn" class="secondary">اختبار مفتاح Gemini</button>
-</div>
-<div id="keyStatus" class="status" role="status">اختبر المفتاح أولاً للتأكد من اتصاله بالنموذج قبل إنشاء الأسئلة.</div>
 <p class="hint">تنبيه أمني: هذا نموذج تجريبي يعمل من المتصفح؛ لا تنشر الصفحة للعموم وبداخلها مفتاحك. للاستخدام العام، ضع طلب Gemini خلف خادم آمن.</p>
 </section>
 
@@ -67,43 +63,6 @@ let quiz = [];
 function setStatus(msg, kind=''){ $('status').textContent=msg; $('status').className='status '+kind; }
 function cleanText(s){return String(s||'').replace(/<[^>]*>/g,'').trim();}
 function safe(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-async function testGeminiKey(){
- const key=$('apiKey').value.trim(), model=$('model').value.trim();
- const btn=$('testKeyBtn'), box=$('keyStatus');
- const show=(msg,kind='')=>{box.textContent=msg;box.className='status '+kind};
- if(!key){show('أدخل مفتاح Gemini API أولاً.','error');return}
- if(!model){show('أدخل اسم النموذج أولاً.','error');return}
- btn.disabled=true;btn.textContent='جارٍ اختبار المفتاح...';
- show('يتم الآن إرسال طلب اختبار بسيط إلى Gemini. لن يتم إنشاء أي أسئلة.');
- const controller=new AbortController();
- const timeoutId=setTimeout(()=>controller.abort(),25000);
- try{
-  const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-  const response=await fetch(url,{
-   method:'POST',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({contents:[{parts:[{text:'Reply with exactly: API_KEY_WORKS'}]}],generationConfig:{temperature:0,maxOutputTokens:20}}),
-   signal:controller.signal
-  });
-  const data=await response.json();
-  if(!response.ok){
-   const msg=data.error?.message||`HTTP ${response.status}`;
-   if(response.status===400||response.status===404) throw new Error(`اسم النموذج غير صحيح أو غير متاح لهذا المفتاح. التفاصيل: ${msg}`);
-   if(response.status===401||response.status===403) throw new Error(`المفتاح غير صالح أو لا يملك صلاحية الوصول. التفاصيل: ${msg}`);
-   if(response.status===429) throw new Error(`المفتاح معروف، لكن تم بلوغ حد الاستخدام أو الحصة المجانية. التفاصيل: ${msg}`);
-   throw new Error(msg);
-  }
-  const answer=data.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('').trim();
-  if(!answer) throw new Error('وصل رد من Google لكن لم يظهر نص تأكيد. تحقق من إعدادات النموذج.');
-  show(`نجح الاتصال! مفتاح API يعمل والنموذج "${model}" استجاب. يمكنك الآن إنشاء الأسئلة.`, 'ok');
- }catch(err){
-  const message=err.name==='AbortError'?'انتهت مهلة الاختبار بعد 25 ثانية. تحقق من الاتصال أو جرّب لاحقاً.':err.message;
-  show('فشل اختبار المفتاح: '+message,'error');
- }finally{
-  clearTimeout(timeoutId);
-  btn.disabled=false;btn.textContent='اختبار مفتاح Gemini';
- }
-}
 async function generateQuiz(){
  const key=$('apiKey').value.trim(), topic=$('topic').value.trim(), model=$('model').value.trim();
  if(!key){setStatus('أدخل مفتاح Gemini API أولاً.','error');return}
@@ -120,12 +79,7 @@ async function generateQuiz(){
     let lastError;
     for(let attempt=0;attempt<3;attempt++){
       try{
-        const controller=new AbortController();
-        const timeoutId=setTimeout(()=>controller.abort(),35000);
-        let res;
-        try{
-          res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody),signal:controller.signal});
-        } finally { clearTimeout(timeoutId); }
+        const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
         const data=await res.json();
         if(res.ok)return data;
         const message=data.error?.message||`خطأ من Gemini (${res.status})`;
@@ -136,10 +90,8 @@ async function generateQuiz(){
         const err=new Error(message);err.status=res.status;throw err;
       }catch(err){
         if(err.status)throw err;
-        lastError=err.name==='AbortError'
-          ? new Error('انتهت مهلة انتظار Gemini بعد 35 ثانية. قد يكون النموذج مزدحماً أو الاتصال بطيئاً.')
-          : err;
-        if(attempt<2){setStatus(`لم يصل رد من Gemini أو انقطع الاتصال. إعادة المحاولة تلقائياً (${attempt+1}/2)...`);await new Promise(r=>setTimeout(r,1800*(attempt+1)));continue;}
+        lastError=err;
+        if(attempt<2){setStatus(`تعذر الاتصال مؤقتاً. إعادة المحاولة (${attempt+1}/2)...`);await new Promise(r=>setTimeout(r,1800*(attempt+1)));continue;}
       }
     }
     throw lastError||new Error('تعذر الاتصال بالنموذج.');
@@ -186,7 +138,6 @@ function questionHTML(q,i){
  return `<article class="question" id="question-${i}"><div class="qhead"><div class="qtitle">السؤال ${i+1}: ${safe(q.question)}</div><span class="tag">اختيار من متعدد</span></div><div class="options">${q.options.map((o,j)=>`<div class="option ${q.showAnswer&&j===q.answerIndex?'correct':''}">${'أبجد'[j]||j+1}. ${safe(o)}</div>`).join('')}</div>${q.showAnswer?`<div class="hint"><b>الإجابة:</b> ${safe(q.options[q.answerIndex])} — ${safe(q.explanation)}</div>`:''}<div class="image-area"><b>الصورة المرفقة</b><div style="margin:8px 0">${image}</div><label for="search-${i}">تعديل عبارة البحث عن الصورة</label><input id="search-${i}" value="${safe(q.imageQuery)}"><div class="actions"><button type="button" class="secondary" data-search="${i}">بحث عن صور أخرى</button></div>${imgs}</div></article>`;
 }
 function renderQuestion(i){const el=$(`question-${i}`);if(el)el.outerHTML=questionHTML(quiz[i],i)}
-$('testKeyBtn').addEventListener('click',testGeminiKey);
 $('generateBtn').addEventListener('click',generateQuiz);
 $('clearBtn').addEventListener('click',()=>{quiz=[];$('topic').value='';$('questions').innerHTML='';$('results').hidden=true;setStatus('تم المسح. أدخل موضوعاً جديداً لإنشاء اختبار.');});
 $('questions').addEventListener('click',async e=>{
